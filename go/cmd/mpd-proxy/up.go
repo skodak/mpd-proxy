@@ -5,15 +5,14 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/miekg/dns"
+	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -24,17 +23,30 @@ const (
 	dnsListen  = "127.0.0.1:5354"
 )
 
-// runUp brings the whole proxy up in the foreground: create the utun, the
-// route, and the resolver hook (the root bits), drop root, then start the
+// upOptions are `up`'s flags.
+type upOptions struct {
+	// disableFilter drops the inbound guard (filter.go) for this run. It
+	// exists only to rule the filter out while chasing a dropped connection:
+	// with it off, the host is reachable from every VM peer, so it is never a
+	// mode to leave running — hence the loud warning rather than a quiet
+	// toggle.
+	disableFilter bool
+	// debug logs every DNS query and answer, and turns wireguard-go's own
+	// logging up to verbose (handshakes, keepalives, peer state).
+	debug bool
+}
+
+// runUp brings the whole proxy up in the foreground: create the tun, the
+// route, and the split-DNS hook (the root bits), drop root, then start the
 // DNS forwarder + the control socket as the invoking user and block until
 // Ctrl-C. Every control command is logged — the ops are rare, so there's no
 // reason to be quiet.
-//
-// disableFilter drops the inbound guard (filter.go) for this run. It exists
-// only to rule the filter out while chasing a dropped connection: with it off,
-// the Mac is reachable from every VM peer, so it is never a mode to leave
-// running — hence the loud warning below rather than a quiet toggle.
-func runUp(disableFilter bool) error {
+func runUp(opts upOptions) error {
+	disableFilter := opts.disableFilter
+	if opts.debug {
+		wgLogLevel = device.LogLevelVerbose
+		log.Printf("debug: logging every DNS query and WireGuard event")
+	}
 	// The version is the first thing in the log, so a saved log always says
 	// which build produced it — the ask that made this a startup line.
 	log.Printf("mpd-proxy %s", version)
@@ -52,10 +64,10 @@ func runUp(disableFilter bool) error {
 		return err
 	}
 
-	// --- Privileged setup: the utun and the route are the only root bits. ---
-	dev, err := tun.CreateTUN("utun", 1420)
+	// --- Privileged setup: the tun, the route and the DNS hook are the only root bits. ---
+	dev, err := tun.CreateTUN(tunName, 1420)
 	if err != nil {
-		return fmt.Errorf("create utun (run under sudo?): %w", err)
+		return fmt.Errorf("create tun %s (run under sudo?): %w", tunName, err)
 	}
 	utunName, _ := dev.Name()
 	// The guard sits between WireGuard's decrypt and the kernel: VMs are
@@ -67,7 +79,7 @@ func runUp(disableFilter bool) error {
 	guardNote := "inbound guard: VM-initiated connections dropped"
 	if disableFilter {
 		guardNote = "inbound guard: DISABLED (--disable-wg-filter)"
-		log.Printf("⚠ WARNING: WireGuard inbound guard DISABLED — the Mac is reachable from every VM peer. Debugging only; do not leave running.")
+		log.Printf("⚠ WARNING: WireGuard inbound guard DISABLED — this host is reachable from every VM peer. Debugging only; do not leave running.")
 	} else {
 		device = guardInbound(dev)
 	}
@@ -75,10 +87,10 @@ func runUp(disableFilter bool) error {
 	if err != nil {
 		return err
 	}
-	defer tn.Close() // closing the utun also drops its address + route
-	log.Printf("utun %s up (%s)", utunName, guardNote)
+	defer tn.Close() // closing the tun also drops its address + route
+	log.Printf("%s up (%s)", utunName, guardNote)
 
-	// A point-to-point utun needs an address before the kernel will route a
+	// A point-to-point tun needs an address before the kernel will route a
 	// subnet into it.
 	if err := assignAddr(utunName, clientAddr); err != nil {
 		return err
@@ -90,7 +102,7 @@ func runUp(disableFilter bool) error {
 	}
 	log.Printf("route %s → %s", mpdSubnet, utunName)
 
-	if err := ensureResolverFile(); err != nil {
+	if err := ensureResolver(utunName); err != nil {
 		return err
 	}
 
@@ -106,6 +118,7 @@ func runUp(disableFilter bool) error {
 
 	// --- DNS forwarder on a high port. ---
 	fwd := NewForwarder()
+	fwd.debug = opts.debug
 	dnsSrv := &dns.Server{Addr: dnsListen, Net: "udp", Handler: fwd}
 	go func() {
 		if err := dnsSrv.ListenAndServe(); err != nil {
@@ -138,52 +151,6 @@ func runUp(disableFilter bool) error {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 	log.Println("shutting down")
-	return nil
-}
-
-// assignAddr gives the utun the Mac's overlay address (local == peer for a
-// host-style point-to-point link), which is what makes a subnet route into
-// the interface actually take.
-func assignAddr(iface, addr string) error {
-	out, err := exec.Command("ifconfig", iface, "inet", addr, addr, "alias").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("ifconfig %s %s: %v: %s", iface, addr, err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// addRoute sends a destination subnet into the utun with one route command —
-// the whole 10.163.0.0/16, so every VM's /24 is covered without per-VM routes.
-func addRoute(cidr, iface string) error {
-	out, err := exec.Command("/sbin/route", "-n", "add", "-net", cidr, "-interface", iface).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("route add %s → %s: %v: %s", cidr, iface, err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// ensureResolverFile installs the /etc/resolver hook that points *.mpd.test
-// at the forwarder. Part of the privileged setup: written only when missing
-// or different, so ordinary restarts never touch it; `uninstall` removes it.
-func ensureResolverFile() error {
-	host, port, err := net.SplitHostPort(dnsListen)
-	if err != nil {
-		return err
-	}
-	content := fmt.Sprintf("nameserver %s\nport %s\n", host, port)
-	if cur, err := os.ReadFile(resolverPath); err == nil && string(cur) == content {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(resolverPath), 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", filepath.Dir(resolverPath), err)
-	}
-	if err := os.WriteFile(resolverPath, []byte(content), 0o644); err != nil {
-		return fmt.Errorf("write %s (run under sudo?): %w", resolverPath, err)
-	}
-	// Flush so macOS starts consulting the new hook right away.
-	_ = exec.Command("dscacheutil", "-flushcache").Run()
-	_ = exec.Command("killall", "-HUP", "mDNSResponder").Run()
-	log.Printf("installed %s (nameserver %s port %s)", resolverPath, host, port)
 	return nil
 }
 

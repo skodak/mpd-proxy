@@ -31,24 +31,27 @@ func main() {
 	}
 }
 
-// parseUpArgs reads `up`'s only optional flag. --disable-wg-filter turns off
-// the inbound guard (filter.go) for the run — a debugging escape hatch to rule
-// the filter out as the cause of a dropped connection; see runUp for the
-// warning it carries. Any other argument is a usage error.
-func parseUpArgs(args []string) (disableFilter bool) {
+// parseUpArgs reads `up`'s flags. --debug logs every DNS query and WireGuard
+// event; --disable-wg-filter turns off the inbound guard (filter.go) for the
+// run — a debugging escape hatch to rule the filter out as the cause of a
+// dropped connection; see upOptions for the warning it carries. Any other
+// argument is a usage error.
+func parseUpArgs(args []string) (opts upOptions) {
 	for _, a := range args {
 		switch a {
+		case "--debug":
+			opts.debug = true
 		case "--disable-wg-filter":
-			disableFilter = true
+			opts.disableFilter = true
 		default:
 			usage() // exits; `up` takes no other flags
 		}
 	}
-	return disableFilter
+	return opts
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sudo mpd-proxy up [--disable-wg-filter]")
+	fmt.Fprintln(os.Stderr, "usage: sudo mpd-proxy up [--debug] [--disable-wg-filter]")
 	fmt.Fprintln(os.Stderr, "       sudo mpd-proxy uninstall")
 	fmt.Fprintln(os.Stderr, "       mpd-proxy version")
 	os.Exit(2)

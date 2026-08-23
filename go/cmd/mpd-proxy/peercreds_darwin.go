@@ -12,9 +12,7 @@ import (
 // vouched for by the kernel — unforgeable, unlike anything the client could
 // claim in a message. On macOS that is LOCAL_PEERCRED, read off the raw fd.
 //
-// This is the one file that is darwin-specific (the //go:build tag); a Linux
-// build gets a peercreds_linux.go using SO_PEERCRED instead, and nothing else
-// in the program changes.
+// Linux uses SO_PEERCRED (peercreds_linux.go).
 func peerUID(conn *net.UnixConn) (int, error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {

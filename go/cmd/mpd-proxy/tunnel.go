@@ -23,10 +23,14 @@ type Tunnel struct {
 	dev *device.Device
 }
 
+// wgLogLevel is wireguard-go's own log level; `up --debug` raises it to
+// verbose so handshakes, keepalives and peer changes show in the log.
+var wgLogLevel = device.LogLevelSilent
+
 // NewTunnel brings up a WireGuard device on t (a real utun in production, or a
 // userspace netstack tun in tests), keyed by private, listening on listenPort.
 func NewTunnel(t tun.Device, private wgtypes.Key, listenPort int) (*Tunnel, error) {
-	dev := device.NewDevice(t, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, "wg "))
+	dev := device.NewDevice(t, conn.NewDefaultBind(), device.NewLogger(wgLogLevel, "wg "))
 
 	cfg := fmt.Sprintf("private_key=%s\nlisten_port=%d\n", hexKey(private), listenPort)
 	if err := dev.IpcSet(cfg); err != nil {

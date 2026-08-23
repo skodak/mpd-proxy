@@ -1,14 +1,18 @@
 package main
 
 import (
+	"fmt"
+	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/miekg/dns"
 )
 
-// mpdDomain is the suffix every name we split on ends with. A single
-// /etc/resolver/mpd.test on the Mac points all of it at this forwarder.
+// mpdDomain is the suffix every name we split on ends with. The host's split
+// DNS (macOS: /etc/resolver/mpd.test; Linux: a per-link domain in
+// systemd-resolved) points all of it at this forwarder.
 const mpdDomain = "mpd.test"
 
 // Forwarder is a split-horizon DNS forwarder for mpd.test and nothing else:
@@ -30,6 +34,18 @@ type Forwarder struct {
 	routes map[string]string // "<NNN>" -> resolver address, e.g. "10.163.150.1:53"
 
 	client dns.Client
+
+	// debug logs every query and its outcome (`up --debug`).
+	debug bool
+}
+
+// logq is the per-query debug line: name, type, and what happened to it.
+func (f *Forwarder) logq(req *dns.Msg, outcome string) {
+	if !f.debug {
+		return
+	}
+	q := req.Question[0]
+	log.Printf("dns: %s %s → %s", q.Name, dns.TypeToString[q.Qtype], outcome)
 }
 
 // NewForwarder builds a Forwarder with no routes; the control socket adds them.
@@ -81,23 +97,34 @@ func (f *Forwarder) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		if inMpdDomain(qname) {
 			// mpd.test, but no such VM registered right now (or the apex,
 			// which deliberately does not resolve).
+			f.logq(req, "NXDOMAIN (no VM registered for that zone)")
 			refuse(w, req, dns.RcodeNameError)
 		} else {
-			// Not our domain — the /etc/resolver hook should never send
+			// Not our domain — the host's split DNS should never send
 			// these; answer "wrong server" instead of resolving them.
+			f.logq(req, "REFUSED (outside "+mpdDomain+")")
 			refuse(w, req, dns.RcodeRefused)
 		}
 		return
 	}
 
-	resp, _, err := f.client.Exchange(req, resolver)
+	resp, rtt, err := f.client.Exchange(req, resolver)
 	if err != nil || resp == nil {
 		// Report the failure rather than dropping the query on the floor.
+		f.logq(req, "SERVFAIL ("+resolver+": "+errString(err)+")")
 		refuse(w, req, dns.RcodeServerFailure)
 		return
 	}
 	nnn, _ := zoneID(qname) // ok: resolverFor already proved the name has a zone
+	before := len(resp.Answer)
 	sanitize(resp, nnn)
+	if f.debug {
+		dropped := ""
+		if d := before - len(resp.Answer); d > 0 {
+			dropped = fmt.Sprintf(", %d out-of-zone record(s) dropped", d)
+		}
+		f.logq(req, fmt.Sprintf("%s %s, %d answer(s) in %s%s", resolver, dns.RcodeToString[resp.Rcode], len(resp.Answer), rtt.Round(time.Millisecond), dropped))
+	}
 	_ = w.WriteMsg(resp)
 }
 
@@ -158,4 +185,11 @@ func zoneID(qname string) (string, bool) {
 		rest = rest[i+1:] // keep only the last label
 	}
 	return rest, rest != ""
+}
+
+func errString(err error) string {
+	if err == nil {
+		return "empty reply"
+	}
+	return err.Error()
 }

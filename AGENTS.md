@@ -79,9 +79,12 @@ mpd-proxy at all — mpd-virt's SOCKS-over-SSH tier in a dedicated browser
 
 ## What root is for
 
-`sudo` is needed for three things at startup: creating the utun, installing
-the `10.163.0.0/16` route, and writing the `/etc/resolver/mpd.test` hook
-(first run only — skipped when already in place). Immediately after, the process
+`sudo` is needed for three things at startup: creating the tunnel device
+(`utunN` on macOS, `mpdwg0` on Linux), installing the `10.163.0.0/16` route,
+and pointing `*.mpd.test` at the forwarder — macOS: the
+`/etc/resolver/mpd.test` hook (first run only — skipped when already in
+place); Linux: `resolvectl dns/domain` on the tunnel device, a per-link
+setting that dies with it. Immediately after, the process
 drops to the invoking user (OpenSSH-style privsep) — the WireGuard engine
 keeps its root-made utun, and the DNS forwarder and control socket are
 created *after* the drop, so they run unprivileged and the socket is never
@@ -129,24 +132,26 @@ comes back in `add`.
 Everything lives in `go/cmd/mpd-proxy/` — small enough to read in one
 sitting:
 
-- `main.go` — the two verbs: `up`, `uninstall`; no flags
-- `up.go` — privileged setup (utun, address, route), then privsep drop
+- `main.go` — the two verbs: `up` (`--debug`, `--disable-wg-filter`), `uninstall`
+- `up.go` — privileged setup (tunnel device, address, route, split DNS), then privsep drop
+- `platform_darwin.go` / `platform_linux.go` — the OS half of that setup:
+  device name, `ifconfig`+`route` vs `ip`, `/etc/resolver` vs `resolvectl`,
+  and what `uninstall` has to remove
 - `tunnel.go` — the embedded wireguard-go device and its UAPI config
 - `filter.go` — the inbound guard on the utun (replies only; see above)
 - `dns.go` — the split-horizon forwarder (routed zones only, no upstream)
 - `control.go` — the unix-socket protocol and peer-uid gate
-- `peercreds_darwin.go` — `LOCAL_PEERCRED`; the one OS-specific file. A Linux
-  port swaps in a `peercreds_linux.go` (`SO_PEERCRED`) plus the
-  utun/route/resolver calls, and nothing else changes.
-- `uninstall.go` — removes system traces: kills a running instance, deletes
-  `/etc/resolver/mpd.test`, flushes the DNS cache. Distinct from
-  `make uninstall`, which removes the installed binary.
+- `peercreds_darwin.go` / `peercreds_linux.go` — the kernel-reported peer uid
+  (`LOCAL_PEERCRED` / `SO_PEERCRED`)
+- `uninstall.go` — kills a running instance, then the platform cleanup.
+  Distinct from `make uninstall`, which removes the installed binary.
 
 Pure Go and self-contained: WireGuard is the embedded
 [`wireguard-go`](https://git.zx2c4.com/wireguard-go/) (no `wg`/`wg-quick`),
 DNS is [`miekg/dns`](https://github.com/miekg/dns), and the runtime external
-commands are macOS built-ins (`ifconfig`, `/sbin/route`; `uninstall` also
-uses `pkill`, `launchctl`, `dscacheutil`/`killall`).
+commands are OS built-ins — macOS: `ifconfig`, `/sbin/route`,
+`dscacheutil`/`killall`, `launchctl`; Linux: `ip`, `resolvectl` — plus
+`pkill` in `uninstall`.
 
 ## Build and validation
 

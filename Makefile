@@ -1,8 +1,8 @@
 # mpd-proxy is a single Go binary, built from go/ into bin/mpd-proxy and
 # installed to $(HOME)/.local/bin/mpd-proxy. It is the small privileged helper
-# for mpd-virt: a WireGuard tunnel + split-DNS forwarder that lets this Mac
-# reach mpd VMs' 10.163.<NNN>.x bridges. Run it with sudo — it drops root after
-# creating the utun. See the README.
+# for mpd-virt: a WireGuard tunnel + split-DNS forwarder that lets this host
+# (macOS or Linux) reach mpd VMs' 10.163.<NNN>.x bridges. Run it with sudo — it
+# drops root after creating the tunnel device. See the README.
 GO_DIR := $(CURDIR)/go
 
 PREFIX ?= $(HOME)/.local
@@ -28,13 +28,15 @@ build:
 	cd $(GO_DIR) && go build -ldflags "$(LDFLAGS)" -o $(CURDIR)/bin/mpd-proxy ./cmd/mpd-proxy
 	@echo "Native binary: bin/mpd-proxy"
 
-# Self-contained binaries for GitHub releases (Apple Silicon Macs). The
+# Self-contained binaries for GitHub releases (Apple Silicon Macs, Linux). The
 # version is part of the file name, so dist/ is cleared first — otherwise
 # binaries of older versions would pile up next to the new ones, waiting
 # to be uploaded by mistake.
 build-static:
 	rm -rf $(CURDIR)/dist
 	cd $(GO_DIR) && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(CURDIR)/dist/mpd-proxy-$(VERSION)-macos-arm64 ./cmd/mpd-proxy
+	cd $(GO_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(CURDIR)/dist/mpd-proxy-$(VERSION)-linux-amd64 ./cmd/mpd-proxy
+	cd $(GO_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(CURDIR)/dist/mpd-proxy-$(VERSION)-linux-arm64 ./cmd/mpd-proxy
 
 install: build
 	@mkdir -p "$(BINDIR)"
