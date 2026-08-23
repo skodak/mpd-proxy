@@ -19,7 +19,7 @@ forwarded to an outside resolver.
 
 ## First run
 
-Needs macOS or Linux with systemd-resolved, Go 1.26.5+, and `sudo`.
+Needs macOS or Linux with systemd-resolved, Go (any version — go.mod picks the compiler), and `sudo`.
 
 ```sh
 make build install                     # → bin/mpd-proxy, ~/.local/bin/mpd-proxy

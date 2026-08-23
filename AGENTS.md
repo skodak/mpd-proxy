@@ -155,7 +155,7 @@ commands are OS built-ins — macOS: `ifconfig`, `/sbin/route`,
 
 ## Build and validation
 
-Go 1.26.5+ (`GOTOOLCHAIN=local` makes an older toolchain fail loudly).
+Go: any version — the `go` directive in go.mod picks the compiler and the go command fetches it.
 
 - `make build` → `bin/mpd-proxy`; `make install` → `~/.local/bin/mpd-proxy`
 - `make test vet fmt-check` after any change; also `fmt`, `tidy`, `clean`,
