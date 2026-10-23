@@ -1,6 +1,6 @@
 module github.com/mutms/mpd-proxy/go
 
-go 1.27.1
+go 1.27.3
 
 // DEP PINNING — read before "upgrading" anything here.
 //
@@ -23,22 +23,23 @@ go 1.27.1
 // To move forward: bump a DIRECT dep on purpose
 // (`go get golang.zx2c4.com/wireguard@latest`, `go get github.com/miekg/dns@latest`)
 // then `go mod tidy`, and let the matching gvisor come along for the ride.
+//
+// golang.org/x/crypto and golang.org/x/net are not tied to gvisor. Bump them
+// directly for security fixes (`go get golang.org/x/crypto@latest
+// golang.org/x/net@latest`), then `go mod tidy`.
 
 require (
-	github.com/miekg/dns v1.1.72
-	golang.org/x/sys v0.47.0
-	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446
+	github.com/miekg/dns v1.1.73
+	golang.org/x/sys v0.49.0
+	golang.zx2c4.com/wireguard v0.0.0-20261006164505-2631ce99a06f
 	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
 )
 
 require (
 	github.com/google/btree v1.1.2 // indirect
-	golang.org/x/crypto v0.54.0 // indirect
-	golang.org/x/mod v0.38.0 // indirect
-	golang.org/x/net v0.57.0 // indirect
-	golang.org/x/sync v0.22.0 // indirect
+	golang.org/x/crypto v0.58.0 // indirect
+	golang.org/x/net v0.61.0 // indirect
 	golang.org/x/time v0.7.0 // indirect
-	golang.org/x/tools v0.48.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c // indirect
 )

@@ -1,8 +1,7 @@
 # AI Agent Starting Point
 
 Neutral bootstrap document for AI agents working in this repository — and the
-detailed reference the terse `README.md` points at. `CLAUDE.md` imports this
-file via `@AGENTS.md`.
+detailed reference the terse `README.md` points at.
 
 ## What mpd-proxy is
 
