@@ -1,6 +1,6 @@
 module github.com/mutms/mpd-proxy/go
 
-go 1.27.3
+go 1.27.4
 
 // DEP PINNING — read before "upgrading" anything here.
 //
